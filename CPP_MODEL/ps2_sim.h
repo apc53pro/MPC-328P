@@ -21,6 +21,10 @@ unsigned ps2_held_count(void);
    code, or 0 for keys the firmware never reports as held (such as Pause). */
 uint16_t ps2_from_windows_scan(unsigned scan_code, int extended);
 
+/* Key that types an ASCII character on an ABNT2 keyboard, and whether Shift is
+   held. '\n', '\b', '\t' and Escape are keys too. Returns 0 if there is none. */
+uint16_t ps2_abnt2_key(char character, int *shifted);
+
 #ifdef __cplusplus
 }
 #endif

@@ -32,6 +32,8 @@ static uint8_t PROG[VM_SRAM_SIZE];
 static size_t PROG_SIZE = 0;
 
 uint32_t PC = 0;
+uint8_t SP_REG = 22;
+uint8_t FP_REG = 23;
 uint32_t CACHE_BASE = 0;
 
 /* millis() counts from power-on; setup() spends 2000 ms in delay(). */
@@ -204,6 +206,17 @@ static int VM_CHECK_STATE(vm_context *context)
     return 0;
 }
 
+/* --type-file: a program that scans the keyboard queries Enter once per scan.
+   Change one key every two scans, so each state is seen, however long the
+   program spends between scans. */
+static void VM_TYPE_KEY(vm_context *context, uint16_t code)
+{
+    if(code != 0x5A || context->next_typed_key >= context->typed_key_count) return;
+    if(++context->key_scans & 1) return;
+    const vm_key_event *event = &context->typed_keys[context->next_typed_key++];
+    ps2_set_key(event->code, event->down);
+}
+
 static int invalid_opcode(vm_context *context, uint8_t opcode)
 {
     /* The firmware jumps through a table entry past its end here. */
@@ -251,7 +264,13 @@ static int execute_vm(vm_context *context)
         &&SERIN,
         &&SERAVAIL,
         &&KBHDN,
-        &&MILLIS
+        &&MILLIS,
+        &&CALL,
+        &&RET,
+        &&PUSH,
+        &&POP,
+        &&ENTER,
+        &&LEAVE
     };
 
     UPD_CACHE();
@@ -599,6 +618,7 @@ static int execute_vm(vm_context *context)
         uint8_t t_reg = FETCH_BYTE();
         uint8_t code_reg = FETCH_BYTE();
 
+        VM_TYPE_KEY(context, (uint16_t)REGS[code_reg]);
         // ps2_keyboard_key_down() takes a uint16_t, so the register is truncated.
         REGS[t_reg] = (uint32_t)ps2_key_down((uint16_t)REGS[code_reg]);
 
@@ -610,6 +630,100 @@ static int execute_vm(vm_context *context)
         uint8_t t_reg = FETCH_BYTE();
 
         REGS[t_reg] = millis();
+
+        NEXT();
+    }
+
+    CALL:
+    {
+        uint8_t a_reg = FETCH_BYTE();
+
+        uint32_t ret_addr = CACHE_BASE + PC + 1;
+
+        REGS[SP_REG] = REGS[SP_REG] - 4;
+        writeByte(REGS[SP_REG], ret_addr>>24);
+        writeByte(REGS[SP_REG] + 1, ret_addr>>16);
+        writeByte(REGS[SP_REG] + 2, ret_addr>>8);
+        writeByte(REGS[SP_REG] + 3, ret_addr);
+
+        if(REGS[a_reg] >= CACHE_BASE + INSTR_CACHE_SIZE || REGS[a_reg] < CACHE_BASE)
+        {
+            CACHE_BASE = REGS[a_reg];
+            UPD_CACHE();
+        }else
+        {
+            PC = REGS[a_reg] - CACHE_BASE;
+        }
+
+        VM_CHECK();
+        DISPATCH(INSTR_CACHE[PC]);
+    }
+
+    RET:
+    {
+        uint32_t full_word = ((uint32_t)(readByte(REGS[SP_REG])) << 24) | ((uint32_t)(readByte(REGS[SP_REG] + 1)) << 16) | ((uint32_t)(readByte(REGS[SP_REG] + 2)) << 8) | ((uint32_t)(readByte(REGS[SP_REG] + 3)));
+
+        REGS[SP_REG] = REGS[SP_REG] + 4;
+
+        if(full_word >= CACHE_BASE + INSTR_CACHE_SIZE || full_word < CACHE_BASE)
+        {
+            CACHE_BASE = full_word;
+            UPD_CACHE();
+        }else
+        {
+            PC = full_word - CACHE_BASE;
+        }
+
+        VM_CHECK();
+        DISPATCH(INSTR_CACHE[PC]);
+    }
+
+    PUSH:
+    {
+        uint8_t t_reg = FETCH_BYTE();
+
+        REGS[SP_REG] = REGS[SP_REG] - 4;
+        writeByte(REGS[SP_REG], REGS[t_reg]>>24);
+        writeByte(REGS[SP_REG] + 1, REGS[t_reg]>>16);
+        writeByte(REGS[SP_REG] + 2, REGS[t_reg]>>8);
+        writeByte(REGS[SP_REG] + 3, REGS[t_reg]);
+
+        NEXT();
+    }
+
+    POP:
+    {
+        uint8_t t_reg = FETCH_BYTE();
+        uint32_t full_word = ((uint32_t)(readByte(REGS[SP_REG])) << 24) | ((uint32_t)(readByte(REGS[SP_REG] + 1)) << 16) | ((uint32_t)(readByte(REGS[SP_REG] + 2)) << 8) | ((uint32_t)(readByte(REGS[SP_REG] + 3)));
+
+        REGS[t_reg] = full_word;
+        REGS[SP_REG] = REGS[SP_REG] + 4;
+
+        NEXT();
+    }
+
+    ENTER:
+    {
+        uint8_t size_reg = FETCH_BYTE();
+
+        REGS[SP_REG] = REGS[SP_REG] - 4;
+        writeByte(REGS[SP_REG], REGS[FP_REG]>>24);
+        writeByte(REGS[SP_REG] + 1, REGS[FP_REG]>>16);
+        writeByte(REGS[SP_REG] + 2, REGS[FP_REG]>>8);
+        writeByte(REGS[SP_REG] + 3, REGS[FP_REG]);
+
+        REGS[FP_REG] = REGS[SP_REG];
+        REGS[SP_REG] = REGS[SP_REG] - REGS[size_reg];
+
+        NEXT();
+    }
+
+    LEAVE:
+    {
+        REGS[SP_REG] = REGS[FP_REG];
+        uint32_t full_word = ((uint32_t)(readByte(REGS[SP_REG])) << 24) | ((uint32_t)(readByte(REGS[SP_REG] + 1)) << 16) | ((uint32_t)(readByte(REGS[SP_REG] + 2)) << 8) | ((uint32_t)(readByte(REGS[SP_REG] + 3)));
+        REGS[FP_REG] = full_word;
+        REGS[SP_REG] = REGS[SP_REG] + 4;
 
         NEXT();
     }
@@ -656,6 +770,8 @@ int vm_run_board(vm_context *context)
 {
     context->instructions = 0;
     context->next_key_event = 0;
+    context->next_typed_key = 0;
+    context->key_scans = 0;
     InterlockedExchange(&context->halts, 0);
     if(!setup(context)) return context->result = VM_STOPPED;
 

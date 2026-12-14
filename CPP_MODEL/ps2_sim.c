@@ -66,7 +66,29 @@ uint16_t ps2_from_windows_scan(unsigned scan_code, int extended)
             return (uint16_t)(PS2_KEY_EXTENDED | set1_to_set2[scan_code]);
         return 0;
     }
+    if (scan_code == 0x73) return 0x51;  /* ABNT2 / ? */
+    if (scan_code == 0x7E) return 0x6D;  /* ABNT2 keypad . */
     if (scan_code == 0x45) return 0;  /* Pause: the firmware never reports it as held. */
     if (scan_code < sizeof(set1_to_set2)) return set1_to_set2[scan_code];
+    return 0;
+}
+
+uint16_t ps2_abnt2_key(char character, int *shifted)
+{
+    static const char plain[]  = "1234567890-=qwertyuiop[asdfghjkl~]zxcvbnm,.;/\\' \n\b\t\x1B";
+    static const char shift[]  = "!@#$%\x01&*()_+QWERTYUIOP{ASDFGHJKL^}ZXCVBNM<>:?|\"";
+    static const uint8_t codes[] = {
+        0x16, 0x1E, 0x26, 0x25, 0x2E, 0x36, 0x3D, 0x3E, 0x46, 0x45, 0x4E, 0x55, /* 1..0 - = */
+        0x15, 0x1D, 0x24, 0x2D, 0x2C, 0x35, 0x3C, 0x43, 0x44, 0x4D, 0x5B,       /* Q..P [ */
+        0x1C, 0x1B, 0x23, 0x2B, 0x34, 0x33, 0x3B, 0x42, 0x4B, 0x52, 0x5D,       /* A..L ~ ] */
+        0x1A, 0x22, 0x21, 0x2A, 0x32, 0x31, 0x3A, 0x41, 0x49, 0x4A, 0x51,       /* Z..M , . ; / */
+        0x61, 0x0E, 0x29, 0x5A, 0x66, 0x0D, 0x76                                /* \ ' space Enter Bksp Tab Esc */
+    };
+    size_t i;
+    if (character <= 1) return 0;
+    for (i = 0; i < sizeof(codes); ++i) {
+        if (plain[i] == character) { *shifted = 0; return codes[i]; }
+        if (i < sizeof(shift) - 1 && shift[i] == character) { *shifted = 1; return codes[i]; }
+    }
     return 0;
 }

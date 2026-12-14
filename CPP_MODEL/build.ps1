@@ -27,4 +27,10 @@ if ($Test) {
     if ($LASTEXITCODE -ne 0) { throw 'Serial transport tests failed.' }
     & python (Join-Path $PSScriptRoot 'tests\test_vm_serial.py') '--exe' $executable
     if ($LASTEXITCODE -ne 0) { throw 'VM integration tests failed.' }
+    & python (Join-Path $PSScriptRoot 'tests\test_vm_stack.py') '--exe' $executable
+    if ($LASTEXITCODE -ne 0) { throw 'VM stack instruction tests failed.' }
+    & python (Join-Path $PSScriptRoot 'tests\test_c_compiler.py') '--exe' $executable
+    if ($LASTEXITCODE -ne 0) { throw 'C compiler tests failed.' }
+    & python (Join-Path $PSScriptRoot 'tests\test_firmware_on_pc.py')
+    if ($LASTEXITCODE -ne 0) { throw 'Firmware tests failed.' }
 }

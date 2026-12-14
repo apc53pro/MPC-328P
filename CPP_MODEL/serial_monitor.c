@@ -302,6 +302,11 @@ static wchar_t *render_text(SERIAL_MONITOR *monitor)
             text[position++] = L'\r';
             text[position++] = L'\n';
         }
+        else if(c == 8)
+        {
+            /* Backspace: the next byte overwrites the last one on this line. */
+            if(position && text[position - 1] != L'\n') position--;
+        }
         else if(c < 32 && c != L'\t') text[position++] = (wchar_t)(0x2400 + c);
         else if(c == 127) text[position++] = L'\x2421';
         else text[position++] = c;

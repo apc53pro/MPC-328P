@@ -17,7 +17,13 @@ enum {
     OPCODE_SERAVAIL = 23,
     OPCODE_KBHDN = 24,
     OPCODE_MILLIS = 25,
-    OPCODE_COUNT = 26
+    OPCODE_CALL = 26,
+    OPCODE_RET = 27,
+    OPCODE_PUSH = 28,
+    OPCODE_POP = 29,
+    OPCODE_ENTER = 30,
+    OPCODE_LEAVE = 31,
+    OPCODE_COUNT = 32
 };
 
 enum {
@@ -45,6 +51,10 @@ typedef struct vm_context {
     const vm_key_event *key_events;
     size_t key_event_count;
     size_t next_key_event;
+    const vm_key_event *typed_keys;   /* Applied as the program scans the keyboard; `at` is unused. */
+    size_t typed_key_count;
+    size_t next_typed_key;
+    uint64_t key_scans;
     int result;
     char error[256];
 } vm_context;

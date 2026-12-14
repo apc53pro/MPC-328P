@@ -192,10 +192,10 @@ class VmSerialTests(unittest.TestCase):
         self.assertEqual(output, BOOT + START + b"A" + HALTED + START + b"A" + HALTED)
 
     def test_invalid_opcode_is_an_error(self):
-        result, state, _ = self.run_vm(bytes([26]))
+        result, state, _ = self.run_vm(bytes([32]))
         self.assertEqual(result.returncode, 1)
         self.assertEqual(state["status"], "error")
-        self.assertIn("Invalid opcode 26 at address 0", state["error"])
+        self.assertIn("Invalid opcode 32 at address 0", state["error"])
 
     def test_sram_is_two_32k_chips_and_out_of_range_reads_zero(self):
         program = (ldi(0, 0x11223344) + ldi(1, 32766) + bytes([2, 0, 1, 1, 2, 1]) +

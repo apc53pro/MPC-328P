@@ -26,6 +26,8 @@ typedef struct app_options {
     uint64_t halts;
     vm_key_event *key_events;
     size_t key_event_count;
+    vm_key_event *typed_keys;
+    size_t typed_key_count;
     int halts_given;
     int headless;
     int help;
@@ -145,6 +147,50 @@ invalid:
                 "--key-events expects INSTR:+CODE or INSTR:-CODE, CODE in hex below 200");
 }
 
+/* The file's text as key changes on an ABNT2 keyboard. Byte 3 is Ctrl+C. */
+static int parse_type_file(const char *path, app_options *options,
+                           char *error, size_t capacity)
+{
+    enum { SHIFT = 0x12, CONTROL = 0x14, KEY_C = 0x21 };
+    FILE *file = fopen(path, "rb");
+    long size;
+    size_t used = 0;
+    int c, held_shift = 0;
+    vm_key_event *events;
+    if (!file) return fail(error, capacity, "Could not open text to type: %s", path);
+    if (fseek(file, 0, SEEK_END) || (size = ftell(file)) < 0) {
+        fclose(file);
+        return fail(error, capacity, "Could not determine the size of the text to type");
+    }
+    rewind(file);
+    events = (vm_key_event *)calloc((size_t)size * 4 + 1, sizeof(*events));
+    if (!events) { fclose(file); return fail(error, capacity, "Could not allocate typed keys"); }
+#define KEY(code_, down_) (events[used].code = (uint16_t)(code_), events[used++].down = (uint8_t)(down_))
+    while ((c = fgetc(file)) != EOF) {
+        int shifted = 0;
+        uint16_t code = c == 3 ? KEY_C : ps2_abnt2_key((char)c, &shifted);
+        if (c == '\r') continue;
+        if (!code) {
+            free(events);
+            fclose(file);
+            return fail(error, capacity, "No ABNT2 key types byte %d in %s", c, path);
+        }
+        if (shifted != held_shift) KEY(SHIFT, shifted);
+        held_shift = shifted;
+        if (c == 3) KEY(CONTROL, 1);
+        KEY(code, 1);
+        KEY(code, 0);
+        if (c == 3) KEY(CONTROL, 0);
+    }
+    if (held_shift) KEY(SHIFT, 0);
+#undef KEY
+    fclose(file);
+    free(options->typed_keys);
+    options->typed_keys = events;
+    options->typed_key_count = used;
+    return 1;
+}
+
 static int file_exists(const char *path)
 {
     DWORD attributes = GetFileAttributesA(path);
@@ -194,7 +240,7 @@ static int parse_options(int argc, char **argv, app_options *options,
         else if (!strcmp(argument, "--input-hex") || !strcmp(argument, "--output-file") ||
                  !strcmp(argument, "--state-file") || !strcmp(argument, "--max-instructions") ||
                  !strcmp(argument, "--baud") || !strcmp(argument, "--halts") ||
-                 !strcmp(argument, "--key-events")) {
+                 !strcmp(argument, "--key-events") || !strcmp(argument, "--type-file")) {
             if (++i >= argc) return fail(error, capacity, "Missing value after %s", argument);
             value = argv[i];
             if (!strcmp(argument, "--input-hex")) {
@@ -202,6 +248,9 @@ static int parse_options(int argc, char **argv, app_options *options,
             }
             else if (!strcmp(argument, "--output-file")) options->output_file = value;
             else if (!strcmp(argument, "--state-file")) options->state_file = value;
+            else if (!strcmp(argument, "--type-file")) {
+                if (!parse_type_file(value, options, error, capacity)) return 0;
+            }
             else if (!strcmp(argument, "--key-events")) {
                 if (!parse_key_events(value, options, error, capacity)) return 0;
             }
@@ -228,8 +277,9 @@ static int parse_options(int argc, char **argv, app_options *options,
             options->explicit_program = 1;
         }
     }
-    if (!options->headless && (options->input_size || options->output_file || options->key_event_count))
-        return fail(error, capacity, "--input-hex, --output-file and --key-events require --headless");
+    if (!options->headless && (options->input_size || options->output_file || options->key_event_count ||
+                               options->typed_key_count))
+        return fail(error, capacity, "--input-hex, --output-file, --key-events and --type-file require --headless");
     /* The board restarts after every HALT. Headless runs stop at the first by default. */
     if (!options->halts_given) options->halts = options->headless ? 1 : 0;
     find_default_program(options);
@@ -368,6 +418,8 @@ static int run_headless(const app_options *options, char *error, size_t capacity
     context.stop_after_halts = options->halts;
     context.key_events = options->key_events;
     context.key_event_count = options->key_event_count;
+    context.typed_keys = options->typed_keys;
+    context.typed_key_count = options->typed_key_count;
     if (options->input_size &&
         (!serial_host_send(serial, options->input, options->input_size) ||
          !serial_advance(serial, serial_host_frame_ns(options->baud) * options->input_size))) {
@@ -450,10 +502,12 @@ int run_application(int argc, char **argv)
     if (options.help) {
         puts("Usage: vm.exe [program.bin] [--baud 115200] [--max-instructions N] [--halts N]\n"
              "       vm.exe program.bin --headless [--input-hex HEX] [--key-events EVENTS]\n"
-             "              [--output-file FILE] [--state-file FILE]\n"
+             "              [--type-file FILE] [--output-file FILE] [--state-file FILE]\n"
              "--halts N: stop after N HALTs (headless default 1, window default 0 = never)\n"
              "--key-events: INSTR:+CODE or INSTR:-CODE, comma separated, CODE in hex\n"
-             "              (PS/2 Set 2, 100 added for E0 keys, e.g. 0:+175 holds Up)");
+             "              (PS/2 Set 2, 100 added for E0 keys, e.g. 0:+175 holds Up)\n"
+             "--type-file: type the file's text on an ABNT2 keyboard as the program reads it;\n"
+             "             byte 3 is Ctrl+C");
         result = 0;
         goto finish;
     }
@@ -463,6 +517,7 @@ int run_application(int argc, char **argv)
 finish:
     free(options.input);
     free(options.key_events);
+    free(options.typed_keys);
     if (error[0]) {
         fprintf(stderr, "%s\n", error);
         if (!headless) MessageBoxA(NULL, error, "MPC-328P Model", MB_OK | MB_ICONERROR);
